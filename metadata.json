@@ -1,0 +1,8 @@
+{
+  "name": "RotaGrid",
+  "description": "Mobile-optimized calendar shifts app powered by Google Sheets, featuring no-scroll week view, filterable month calendar, and staff hours summaries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
