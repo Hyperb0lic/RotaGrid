@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -12,8 +13,24 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ];
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+let authInstance: Auth | null = null;
+function getAuthSafe(): Auth | null {
+  if (authInstance) return authInstance;
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol !== 'http:' &&
+    window.location.protocol !== 'https:'
+  ) {
+    return null;
+  }
+  try {
+    const app = initializeApp(firebaseConfig);
+    authInstance = getAuth(app);
+    return authInstance;
+  } catch {
+    return null;
+  }
+}
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -29,6 +46,10 @@ export function initAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ) {
+  const auth = getAuthSafe();
+  if (!auth) {
+    return () => {};
+  }
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
       if (cachedAccessToken) {
@@ -48,6 +69,12 @@ export async function googleSignIn(): Promise<{
   user: User;
   accessToken: string;
 }> {
+  const auth = getAuthSafe();
+  if (!auth) {
+    throw new Error(
+      'Google OAuth sign-in is only available over http/https. Use All Tabs (.xlsx) or Live (No Login) when running locally.'
+    );
+  }
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -72,5 +99,8 @@ export function clearCachedToken(): void {
 
 export async function logout(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  const auth = getAuthSafe();
+  if (auth) {
+    await auth.signOut();
+  }
 }

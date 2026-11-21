@@ -1,5 +1,6 @@
 import { CalendarDays, Clock, Users } from 'lucide-react';
 import { DataSourcePanel } from './DataSourcePanel';
+import { PWAInstallButton } from './PWAInstallButton';
 import { BrandMark, ThemeToggle } from './ThemeToggle';
 import type { DateOrder, TabParseStat } from '../types/shifts';
 
@@ -112,16 +113,19 @@ export function ConnectScreen({
               />
             </div>
 
-            <div className="flex items-center justify-between px-1 text-xs text-slate-500 dark:text-slate-400">
-              <span>Want to inspect the layout first?</span>
-              <button
-                type="button"
-                onClick={onUseSample}
-                disabled={isLoading}
-                className="font-medium text-[#0F5C4D] dark:text-[#2DD4BF] hover:text-[#0B4539] dark:hover:text-[#5EEAD4] underline underline-offset-4 py-1"
-              >
-                Preview with sample rota
-              </button>
+            <div className="space-y-2.5">
+              <PWAInstallButton variant="card" />
+              <div className="flex items-center justify-between px-1 text-xs text-slate-500 dark:text-slate-400">
+                <span>Want to inspect the layout first?</span>
+                <button
+                  type="button"
+                  onClick={onUseSample}
+                  disabled={isLoading}
+                  className="font-medium text-[#0F5C4D] dark:text-[#2DD4BF] hover:text-[#0B4539] dark:hover:text-[#5EEAD4] underline underline-offset-4 py-1"
+                >
+                  Preview with sample rota
+                </button>
+              </div>
             </div>
           </div>
 

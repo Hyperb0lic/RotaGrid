@@ -12,6 +12,8 @@ import { ConnectScreen } from './components/ConnectScreen';
 import { DataSourcePanel, type SourceTab } from './components/DataSourcePanel';
 import { HoursSummaryView } from './components/HoursSummaryView';
 import { MonthView } from './components/MonthView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ShiftDetailModal } from './components/ShiftDetailModal';
 import { BrandMark, ThemeToggle } from './components/ThemeToggle';
 import { WeekView } from './components/WeekView';
@@ -217,10 +219,17 @@ export default function App() {
     staffMember: StaffMember;
   } | null>(null);
 
-  // Sync dark mode class on <html> and persist preference
+  // Sync dark mode class on <html>, status bar theme-color, and persist preference
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute(
+        'content',
+        theme === 'dark' ? '#0B1016' : '#0F5C4D'
+      );
+    }
     try {
       localStorage.setItem(STORAGE_THEME_KEY, theme);
     } catch {
@@ -513,26 +522,29 @@ export default function App() {
   // Show Connect screen when no schedule is loaded yet
   if (!sheetData) {
     return (
-      <ConnectScreen
-        spreadsheetId={spreadsheetId}
-        dateOrder={dateOrder}
-        jsonpTabsInput={jsonpTabsInput}
-        appsScriptUrl={appsScriptUrl}
-        isLoading={isLoading}
-        errorMessage={errorMessage}
-        statusMessage={statusMessage}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        onChangeSpreadsheetId={setSpreadsheetId}
-        onChangeDateOrder={setDateOrder}
-        onChangeJsonpTabsInput={setJsonpTabsInput}
-        onChangeAppsScriptUrl={setAppsScriptUrl}
-        onFetchJsonp={(tabs) => void handleFetchJsonp(tabs, false)}
-        onImportFile={(file) => void handleImportFile(file)}
-        onFetchAppsScript={(url) => void handleFetchAppsScript(url)}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        onUseSample={handleUseSample}
-      />
+      <>
+        <ConnectScreen
+          spreadsheetId={spreadsheetId}
+          dateOrder={dateOrder}
+          jsonpTabsInput={jsonpTabsInput}
+          appsScriptUrl={appsScriptUrl}
+          isLoading={isLoading}
+          errorMessage={errorMessage}
+          statusMessage={statusMessage}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onChangeSpreadsheetId={setSpreadsheetId}
+          onChangeDateOrder={setDateOrder}
+          onChangeJsonpTabsInput={setJsonpTabsInput}
+          onChangeAppsScriptUrl={setAppsScriptUrl}
+          onFetchJsonp={(tabs) => void handleFetchJsonp(tabs, false)}
+          onImportFile={(file) => void handleImportFile(file)}
+          onFetchAppsScript={(url) => void handleFetchAppsScript(url)}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          onUseSample={handleUseSample}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -650,13 +662,16 @@ export default function App() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSourceModalOpen(true)}
-            className="text-[#0F5C4D] dark:text-[#2DD4BF] hover:text-[#0B4539] dark:hover:text-[#5EEAD4] font-medium transition-colors whitespace-nowrap shrink-0"
-          >
-            Data source
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton variant="inline" />
+            <button
+              type="button"
+              onClick={() => setSourceModalOpen(true)}
+              className="text-[#0F5C4D] dark:text-[#2DD4BF] hover:text-[#0B4539] dark:hover:text-[#5EEAD4] font-medium transition-colors whitespace-nowrap shrink-0"
+            >
+              Data source
+            </button>
+          </div>
         </div>
 
         {/* Inline Error Alert */}
@@ -828,6 +843,9 @@ export default function App() {
         staffMember={inspectedShift?.staffMember ?? null}
         onClose={() => setInspectedShift(null)}
       />
+
+      {/* Offline Status Banner */}
+      <OfflineIndicator />
     </div>
   );
 }
