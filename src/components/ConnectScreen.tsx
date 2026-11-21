@@ -49,7 +49,7 @@ export function ConnectScreen({
 }: ConnectScreenProps) {
   return (
     <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
-      <header className="w-full border-b border-[#E2E7F0] dark:border-[#1B2533] bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md">
+      <header className="w-full pt-safe border-b border-[#E2E7F0] dark:border-[#1B2533] bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <div className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
             <BrandMark />

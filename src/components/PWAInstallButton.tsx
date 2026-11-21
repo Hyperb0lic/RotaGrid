@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Check, Copy, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -27,8 +28,8 @@ export function PWAInstallButton({ variant = 'inline' }: PWAInstallButtonProps) 
     return () => window.removeEventListener('keydown', handleKey);
   }, [showGuide]);
 
-  // Suppress button when already running as an installed standalone PWA
-  if (isInstalled) {
+  // Suppress button when running inside Capacitor native app or an installed standalone PWA
+  if (Capacitor.isNativePlatform() || isInstalled) {
     return null;
   }
 

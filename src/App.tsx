@@ -556,8 +556,8 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Sticky Top Header: 48px mobile / 56px desktop, clean 3-zone contract */}
-      <header className="sticky top-0 z-30 h-12 sm:h-14 bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md border-b border-[#E2E7F0] dark:border-[#1B2533]">
-        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+      <header className="sticky top-0 z-30 pt-safe bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md border-b border-[#E2E7F0] dark:border-[#1B2533]">
+        <div className="max-w-7xl mx-auto h-12 sm:h-14 px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
