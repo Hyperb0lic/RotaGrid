@@ -2,13 +2,10 @@ import { CalendarDays, Clock, Users } from 'lucide-react';
 import { DataSourcePanel } from './DataSourcePanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BrandMark, ThemeToggle } from './ThemeToggle';
-import type { DateOrder, TabParseStat } from '../types/shifts';
+import type { TabParseStat } from '../types/shifts';
 
 interface ConnectScreenProps {
   spreadsheetId: string;
-  dateOrder: DateOrder;
-  jsonpTabsInput: string;
-  appsScriptUrl: string;
   isLoading: boolean;
   errorMessage: string | null;
   statusMessage: string | null;
@@ -16,21 +13,12 @@ interface ConnectScreenProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onChangeSpreadsheetId: (id: string) => void;
-  onChangeDateOrder: (order: DateOrder) => void;
-  onChangeJsonpTabsInput: (val: string) => void;
-  onChangeAppsScriptUrl: (val: string) => void;
-  onFetchJsonp: (tabsInput: string) => void;
   onImportFile: (file: File) => void;
-  onFetchAppsScript: (url: string) => void;
-  onGoogleSignIn: () => void;
   onUseSample: () => void;
 }
 
 export function ConnectScreen({
   spreadsheetId,
-  dateOrder,
-  jsonpTabsInput,
-  appsScriptUrl,
   isLoading,
   errorMessage,
   statusMessage,
@@ -38,17 +26,11 @@ export function ConnectScreen({
   theme,
   onToggleTheme,
   onChangeSpreadsheetId,
-  onChangeDateOrder,
-  onChangeJsonpTabsInput,
-  onChangeAppsScriptUrl,
-  onFetchJsonp,
   onImportFile,
-  onFetchAppsScript,
-  onGoogleSignIn,
   onUseSample,
 }: ConnectScreenProps) {
   return (
-    <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-dvh bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
       <header className="w-full pt-safe border-b border-[#E2E7F0] dark:border-[#1B2533] bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <div className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
@@ -75,13 +57,13 @@ export function ConnectScreen({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pt-8 sm:pt-12 pb-sheet-safe sm:pb-12">
         <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start">
           {/* Primary connection card */}
           <div className="lg:col-span-7 space-y-5">
             <div className="space-y-2.5">
               <p className="text-xs font-medium text-[#0F5C4D] dark:text-[#2DD4BF]">
-                Works with your browser session · no Gmail OAuth required
+                Multi-tab Google Sheets import
               </p>
               <h1
                 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white leading-[1.14]"
@@ -94,22 +76,12 @@ export function ConnectScreen({
             <div className="bg-white dark:bg-[#121923] border border-[#E2E7F0] dark:border-[#1F2B3A] rounded-2xl p-4 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35)]">
               <DataSourcePanel
                 spreadsheetId={spreadsheetId}
-                dateOrder={dateOrder}
-                jsonpTabsInput={jsonpTabsInput}
-                appsScriptUrl={appsScriptUrl}
                 isLoading={isLoading}
                 errorMessage={errorMessage}
                 statusMessage={statusMessage}
                 tabStats={tabStats}
-                defaultTab="xlsx"
                 onChangeSpreadsheetId={onChangeSpreadsheetId}
-                onChangeDateOrder={onChangeDateOrder}
-                onChangeJsonpTabsInput={onChangeJsonpTabsInput}
-                onChangeAppsScriptUrl={onChangeAppsScriptUrl}
-                onFetchJsonp={onFetchJsonp}
                 onImportFile={onImportFile}
-                onFetchAppsScript={onFetchAppsScript}
-                onGoogleSignIn={onGoogleSignIn}
               />
             </div>
 

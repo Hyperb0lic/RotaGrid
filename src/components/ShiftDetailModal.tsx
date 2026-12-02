@@ -34,7 +34,7 @@ export function ShiftDetailModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md bg-white dark:bg-[#121923] rounded-t-3xl sm:rounded-2xl border border-[#E2E7F0] dark:border-[#243244] shadow-xl p-5 sm:p-6 pb-8 sm:pb-6"
+        className="w-full sm:max-w-md max-h-[85dvh] overflow-y-auto bg-white dark:bg-[#121923] rounded-t-3xl sm:rounded-2xl border border-[#E2E7F0] dark:border-[#243244] shadow-xl p-5 sm:p-6 pb-sheet-safe sm:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div

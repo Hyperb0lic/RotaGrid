@@ -4,6 +4,7 @@ import {
   calculateStaffHours,
   extractDateHint,
   formatHours,
+  getActiveStaffForRange,
   getCloseTimeMinutes,
   getMonthGridDays,
   getWeekDays,
@@ -279,4 +280,55 @@ test('getXlsxExportUrl uses direct /spreadsheets/export endpoint to avoid openin
   );
   assert.equal(getXlsxExportUrl(id).includes('/spreadsheets/d/'), false);
 });
+
+test('getActiveStaffForRange excludes staff removed from later weeks and months', () => {
+  const novWeek: RawSheetGrid = {
+    title: 'W/C 16 Nov 2026',
+    rows: [
+      [c('Staff'), c('Mon 16/11'), c('Tue 17/11')],
+      [c('Alice'), c('6-CLS'), c('')],
+      [c('Ben'), c('12-6'), c('6-CLS')],
+    ],
+  };
+  const decWeek: RawSheetGrid = {
+    title: 'W/C 7 Dec 2026',
+    rows: [
+      [c('Staff'), c('Mon 07/12'), c('Tue 08/12')],
+      [c('Ben'), c('12-6'), c('6-CLS')],
+    ],
+  };
+
+  const parsed = parseSpreadsheetTabs('Rota', [novWeek, decWeek], 2026);
+  assert.deepEqual(
+    parsed.staff.map((s) => s.name),
+    ['Alice', 'Ben']
+  );
+
+  // Nov week & Nov month include both Alice and Ben
+  assert.deepEqual(
+    getActiveStaffForRange(parsed.staff, parsed.shifts, '2026-11-16', '2026-11-22').map((s) => s.name),
+    ['Alice', 'Ben']
+  );
+  assert.deepEqual(
+    getActiveStaffForRange(parsed.staff, parsed.shifts, '2026-11-01', '2026-11-30').map((s) => s.name),
+    ['Alice', 'Ben']
+  );
+
+  // Dec week & Dec month exclude Alice (removed from later weeks/months)
+  assert.deepEqual(
+    getActiveStaffForRange(parsed.staff, parsed.shifts, '2026-12-07', '2026-12-13').map((s) => s.name),
+    ['Ben']
+  );
+  assert.deepEqual(
+    getActiveStaffForRange(parsed.staff, parsed.shifts, '2026-12-01', '2026-12-31').map((s) => s.name),
+    ['Ben']
+  );
+
+  // Empty week returns no staff
+  assert.deepEqual(
+    getActiveStaffForRange(parsed.staff, parsed.shifts, '2027-01-04', '2027-01-10'),
+    []
+  );
+});
+
 

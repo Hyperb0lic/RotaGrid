@@ -9,6 +9,7 @@ import {
   formatHoursLong,
   formatMonthTitle,
   formatWeekRange,
+  getActiveStaffForRange,
   makeDateKey,
   pad2,
 } from '../utils/shiftParser';
@@ -60,13 +61,24 @@ export function HoursSummaryView({
     };
   }, [scope, weekStartKey, monthYear, monthNumber, parsedSheetCount]);
 
+  const activeStaffForScope = useMemo(
+    () =>
+      getActiveStaffForRange(
+        staff,
+        shifts,
+        dateFilter.startDate,
+        dateFilter.endDate
+      ),
+    [staff, shifts, dateFilter.startDate, dateFilter.endDate]
+  );
+
   const summaries = useMemo(
     () =>
-      calculateStaffHours(staff, shifts, {
+      calculateStaffHours(activeStaffForScope, shifts, {
         startDate: dateFilter.startDate,
         endDate: dateFilter.endDate,
       }),
-    [staff, shifts, dateFilter.startDate, dateFilter.endDate]
+    [activeStaffForScope, shifts, dateFilter.startDate, dateFilter.endDate]
   );
 
   const totalTeamHours = useMemo(

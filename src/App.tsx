@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   CalendarDays,
   Clock,
   Columns3,
   Database,
-  RefreshCw,
   X,
 } from 'lucide-react';
 import { ConnectScreen } from './components/ConnectScreen';
-import { DataSourcePanel, type SourceTab } from './components/DataSourcePanel';
+import { DataSourcePanel } from './components/DataSourcePanel';
 import { HoursSummaryView } from './components/HoursSummaryView';
 import { MonthView } from './components/MonthView';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -18,23 +16,8 @@ import { ShiftDetailModal } from './components/ShiftDetailModal';
 import { BrandMark, ThemeToggle } from './components/ThemeToggle';
 import { WeekView } from './components/WeekView';
 import { getSampleParsedData } from './data/sampleSheets';
-import {
-  clearCachedToken,
-  getAccessToken,
-  googleSignIn,
-  initAuth,
-} from './services/googleAuth';
-import {
-  DEFAULT_SPREADSHEET_ID,
-  fetchAllSpreadsheetPages,
-  SheetsApiError,
-} from './services/googleSheets';
-import {
-  fetchTabsViaAppsScript,
-  fetchTabsViaGvizJsonp,
-} from './services/gvizJsonp';
+import { DEFAULT_SPREADSHEET_ID } from './services/googleSheets';
 import type {
-  DateOrder,
   ParsedSheetData,
   Shift,
   StaffMember,
@@ -44,7 +27,6 @@ import {
   getTodayKey,
   getWeekStart,
   parseDateKey,
-  parseSpreadsheetTabs,
   pickInitialDate,
   STAFF_PALETTES,
 } from './utils/shiftParser';
@@ -54,15 +36,11 @@ const STORAGE_CONFIG_KEY = 'rotagrid_config_v2';
 const STORAGE_CACHE_KEY = 'rotagrid_cached_rota_v1';
 const STORAGE_THEME_KEY = 'rotagrid_theme';
 
-type DataSourceMode = 'jsonp' | 'xlsx' | 'appsscript' | 'oauth' | 'sample';
+type DataSourceMode = 'xlsx' | 'sample';
 type ThemeMode = 'light' | 'dark';
 
 interface SavedConfig {
   spreadsheetId: string;
-  dateOrder: DateOrder;
-  jsonpTabsInput: string;
-  appsScriptUrl: string;
-  lastSourceMode?: DataSourceMode;
 }
 
 function getInitialTheme(): ThemeMode {
@@ -85,9 +63,6 @@ function isAutostartPreview(): boolean {
 function loadSavedConfig(): SavedConfig {
   const defaults: SavedConfig = {
     spreadsheetId: DEFAULT_SPREADSHEET_ID,
-    dateOrder: 'DMY',
-    jsonpTabsInput: '',
-    appsScriptUrl: '',
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -96,10 +71,6 @@ function loadSavedConfig(): SavedConfig {
     const parsed = JSON.parse(raw) as Partial<SavedConfig>;
     return {
       spreadsheetId: parsed.spreadsheetId || DEFAULT_SPREADSHEET_ID,
-      dateOrder: parsed.dateOrder === 'MDY' ? 'MDY' : 'DMY',
-      jsonpTabsInput: parsed.jsonpTabsInput || '',
-      appsScriptUrl: parsed.appsScriptUrl || '',
-      lastSourceMode: parsed.lastSourceMode,
     };
   } catch {
     return defaults;
@@ -123,12 +94,16 @@ function loadCachedRota(): { data: ParsedSheetData; mode: DataSourceMode } | nul
     if (!raw) return null;
     const parsed = JSON.parse(raw) as {
       data?: ParsedSheetData;
-      mode?: DataSourceMode;
+      mode?: string;
     };
-    if (parsed?.data && Array.isArray(parsed.data.shifts) && parsed.data.shifts.length > 0) {
+    if (
+      parsed?.data &&
+      Array.isArray(parsed.data.shifts) &&
+      parsed.data.shifts.length > 0
+    ) {
       return {
         data: hydrateStaffPalettes(parsed.data),
-        mode: parsed.mode || 'xlsx',
+        mode: parsed.mode === 'sample' ? 'sample' : 'xlsx',
       };
     }
     return null;
@@ -152,16 +127,8 @@ export default function App() {
   const initialCached = useMemo(() => loadCachedRota(), []);
 
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
-
   const [spreadsheetId, setSpreadsheetId] = useState<string>(
     initialConfig.spreadsheetId
-  );
-  const [dateOrder, setDateOrder] = useState<DateOrder>(initialConfig.dateOrder);
-  const [jsonpTabsInput, setJsonpTabsInput] = useState<string>(
-    initialConfig.jsonpTabsInput
-  );
-  const [appsScriptUrl, setAppsScriptUrl] = useState<string>(
-    initialConfig.appsScriptUrl
   );
 
   const [sourceMode, setSourceMode] = useState<DataSourceMode>(() => {
@@ -180,7 +147,6 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
-  const [, setUser] = useState<User | null>(null);
 
   const [activeView, setActiveView] = useState<ViewMode>('week');
   const [weekStartKey, setWeekStartKey] = useState<string>(() => {
@@ -244,27 +210,12 @@ export default function App() {
   // Persist non-secret user configuration
   useEffect(() => {
     try {
-      const cfg: SavedConfig = {
-        spreadsheetId,
-        dateOrder,
-        jsonpTabsInput,
-        appsScriptUrl,
-        lastSourceMode: sourceMode,
-      };
+      const cfg: SavedConfig = { spreadsheetId };
       localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(cfg));
     } catch {
       // Ignore storage errors
     }
-  }, [spreadsheetId, dateOrder, jsonpTabsInput, appsScriptUrl, sourceMode]);
-
-  // Keep Firebase Auth state listener wired for optional OAuth flow
-  useEffect(() => {
-    const unsubscribe = initAuth(
-      (signedInUser) => setUser(signedInUser),
-      () => setUser(null)
-    );
-    return () => unsubscribe();
-  }, []);
+  }, [spreadsheetId]);
 
   const applyParsedData = useCallback(
     (parsed: ParsedSheetData, mode: DataSourceMode, resetNavigation: boolean) => {
@@ -292,60 +243,7 @@ export default function App() {
     [todayKey]
   );
 
-  // 1. Live No-Login JSONP Sync (uses browser Google cookies / public link via gviz/tq)
-  const handleFetchJsonp = useCallback(
-    async (tabsStr: string, silentOnError: boolean = false) => {
-      setIsLoading(true);
-      if (!silentOnError) {
-        setErrorMessage(null);
-        setStatusMessage(null);
-      }
-
-      try {
-        const targets = tabsStr
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const { tabs } = await fetchTabsViaGvizJsonp(spreadsheetId, targets);
-        const parsed = parseSpreadsheetTabs(
-          'Google Sheet Rota',
-          tabs,
-          new Date().getFullYear(),
-          dateOrder
-        );
-
-        if (parsed.shifts.length === 0) {
-          if (!silentOnError) {
-            setErrorMessage(
-              `Connected to ${tabs.length} page(s), but found 0 shift times. Try switching Date format (UK vs US) or use the 1-click All Tabs (.xlsx) option.`
-            );
-          }
-          return;
-        }
-
-        applyParsedData(parsed, 'jsonp', !sheetData);
-        setStatusMessage(
-          `Synced ${parsed.shifts.length} shifts across ${parsed.parsedSheetCount} ${
-            parsed.parsedSheetCount === 1 ? 'page' : 'pages'
-          }.`
-        );
-        setSourceModalOpen(false);
-      } catch (err) {
-        if (!silentOnError) {
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : 'Could not pull sheet via browser session. Try the 1-click All Tabs (.xlsx) option.'
-          );
-        }
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [spreadsheetId, dateOrder, applyParsedData, sheetData]
-  );
-
-  // 2. 1-Click Direct Export All Pages (.xlsx / .csv) local import
+  // Direct Export All Pages (.xlsx / .csv) local import
   const handleImportFile = useCallback(
     async (file: File) => {
       setIsLoading(true);
@@ -353,10 +251,10 @@ export default function App() {
       setStatusMessage(null);
       try {
         const buffer = await file.arrayBuffer();
-        const parsed = parseWorkbookBuffer(buffer, file.name, dateOrder);
+        const parsed = parseWorkbookBuffer(buffer, file.name, 'DMY');
         if (parsed.shifts.length === 0) {
           setErrorMessage(
-            `Read ${parsed.sheetTitles.length} page(s) in "${file.name}", but found 0 shift times. Try switching Date format (UK vs US).`
+            `Read ${parsed.sheetTitles.length} page(s) in "${file.name}", but found 0 shift times.`
           );
           return;
         }
@@ -377,108 +275,8 @@ export default function App() {
         setIsLoading(false);
       }
     },
-    [dateOrder, applyParsedData]
+    [applyParsedData]
   );
-
-  // 3. Apps Script Web App live sync (all pages on private sheet)
-  const handleFetchAppsScript = useCallback(
-    async (url: string) => {
-      setIsLoading(true);
-      setErrorMessage(null);
-      setStatusMessage(null);
-      try {
-        const { title, tabs } = await fetchTabsViaAppsScript(url);
-        const parsed = parseSpreadsheetTabs(
-          title,
-          tabs,
-          new Date().getFullYear(),
-          dateOrder
-        );
-        if (parsed.shifts.length === 0) {
-          setErrorMessage(
-            `Loaded ${tabs.length} page(s) from Apps Script, but found 0 shifts. Check Date format (UK vs US).`
-          );
-          return;
-        }
-        applyParsedData(parsed, 'appsscript', !sheetData);
-        setStatusMessage(
-          `Synced ${parsed.shifts.length} shifts from ${parsed.parsedSheetCount} pages.`
-        );
-        setSourceModalOpen(false);
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'Apps Script fetch failed. Confirm deployment access is set to "Anyone".'
-        );
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [dateOrder, applyParsedData, sheetData]
-  );
-
-  // 4. Optional Google Sheets OAuth live sync
-  const handleGoogleSignIn = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const { user: signedInUser, accessToken } = await googleSignIn();
-      setUser(signedInUser);
-      const parsed = await fetchAllSpreadsheetPages(
-        accessToken,
-        spreadsheetId,
-        dateOrder
-      );
-      applyParsedData(parsed, 'oauth', true);
-      setStatusMessage(
-        `Synced ${parsed.shifts.length} shifts from ${parsed.parsedSheetCount} pages.`
-      );
-      setSourceModalOpen(false);
-    } catch (err) {
-      if (err instanceof SheetsApiError && err.status === 401) {
-        clearCachedToken();
-      }
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Google sign-in failed. Use Live (No Login) or All Tabs (.xlsx) instead.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [spreadsheetId, dateOrder, applyParsedData]);
-
-  // Header Refresh / Sources primary action
-  const handleQuickRefresh = async () => {
-    if (sourceMode === 'jsonp') {
-      await handleFetchJsonp(jsonpTabsInput, false);
-    } else if (sourceMode === 'appsscript' && appsScriptUrl.trim()) {
-      await handleFetchAppsScript(appsScriptUrl);
-    } else if (sourceMode === 'oauth') {
-      const token = getAccessToken();
-      if (token) {
-        setIsLoading(true);
-        try {
-          const parsed = await fetchAllSpreadsheetPages(
-            token,
-            spreadsheetId,
-            dateOrder
-          );
-          applyParsedData(parsed, 'oauth', false);
-        } catch {
-          setSourceModalOpen(true);
-        } finally {
-          setIsLoading(false);
-        }
-      } else {
-        setSourceModalOpen(true);
-      }
-    } else {
-      setSourceModalOpen(true);
-    }
-  };
 
   const handleUseSample = () => {
     const sample = getSampleParsedData();
@@ -512,35 +310,19 @@ export default function App() {
     setMonthCursor({ year: p.year, month: p.month });
   };
 
-  const defaultSourceTab: SourceTab =
-    sourceMode === 'jsonp'
-      ? 'jsonp'
-      : sourceMode === 'appsscript' || sourceMode === 'oauth'
-      ? 'appsscript'
-      : 'xlsx';
-
   // Show Connect screen when no schedule is loaded yet
   if (!sheetData) {
     return (
       <>
         <ConnectScreen
           spreadsheetId={spreadsheetId}
-          dateOrder={dateOrder}
-          jsonpTabsInput={jsonpTabsInput}
-          appsScriptUrl={appsScriptUrl}
           isLoading={isLoading}
           errorMessage={errorMessage}
           statusMessage={statusMessage}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onChangeSpreadsheetId={setSpreadsheetId}
-          onChangeDateOrder={setDateOrder}
-          onChangeJsonpTabsInput={setJsonpTabsInput}
-          onChangeAppsScriptUrl={setAppsScriptUrl}
-          onFetchJsonp={(tabs) => void handleFetchJsonp(tabs, false)}
           onImportFile={(file) => void handleImportFile(file)}
-          onFetchAppsScript={(url) => void handleFetchAppsScript(url)}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
           onUseSample={handleUseSample}
         />
         <OfflineIndicator />
@@ -548,13 +330,8 @@ export default function App() {
     );
   }
 
-  const canDirectRefresh =
-    sourceMode === 'jsonp' ||
-    (sourceMode === 'appsscript' && Boolean(appsScriptUrl.trim())) ||
-    sourceMode === 'oauth';
-
   return (
-    <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-dvh bg-[#F4F6F9] dark:bg-[#0B1016] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Sticky Top Header: 48px mobile / 56px desktop, clean 3-zone contract */}
       <header className="sticky top-0 z-30 pt-safe bg-white/95 dark:bg-[#101720]/95 backdrop-blur-md border-b border-[#E2E7F0] dark:border-[#1B2533]">
         <div className="max-w-7xl mx-auto h-12 sm:h-14 px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
@@ -608,35 +385,20 @@ export default function App() {
           {/* Zone 3: Theme Toggle + Single Primary Contextual Action */}
           <div className="flex items-center gap-2 shrink-0">
             <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
-            {canDirectRefresh ? (
-              <button
-                type="button"
-                onClick={() => void handleQuickRefresh()}
-                disabled={isLoading}
-                className="min-h-[36px] px-3 sm:px-3.5 rounded-lg bg-[#0F5C4D] dark:bg-[#0D9488] text-white text-xs font-medium hover:bg-[#0B4539] dark:hover:bg-[#0F766E] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{isLoading ? 'Syncing…' : 'Sync'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setSourceModalOpen(true)}
-                className="min-h-[36px] px-3 sm:px-3.5 rounded-lg bg-[#0F5C4D] dark:bg-[#0D9488] text-white text-xs font-medium hover:bg-[#0B4539] dark:hover:bg-[#0F766E] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Database className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{sourceMode === 'sample' ? 'Load sheet' : 'Update sheet'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSourceModalOpen(true)}
+              className="min-h-[36px] px-3 sm:px-3.5 rounded-lg bg-[#0F5C4D] dark:bg-[#0D9488] text-white text-xs font-medium hover:bg-[#0B4539] dark:hover:bg-[#0F766E] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Database className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{sourceMode === 'sample' ? 'Load sheet' : 'Update sheet'}</span>
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Content Workspace */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 pt-3 sm:pt-6 pb-20 sm:pb-12">
+      {/* Main Content Workspace — pb-nav-safe clears mobile bottom nav + Android system bar */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 pt-3 sm:pt-6 pb-nav-safe sm:pb-12">
         {/* Quiet inline spreadsheet source metadata bar */}
         <div className="flex items-center justify-between gap-3 px-1 sm:px-0 mb-3 sm:mb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-2 min-w-0">
@@ -780,7 +542,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Data Source Modal / Bottom Sheet */}
+      {/* Update Sheet Modal / Bottom Sheet */}
       {sourceModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-[3px] p-0 sm:p-4"
@@ -790,7 +552,7 @@ export default function App() {
           onClick={() => setSourceModalOpen(false)}
         >
           <div
-            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-[#121923] rounded-t-3xl sm:rounded-2xl border border-[#E2E7F0] dark:border-[#243244] shadow-xl p-5 sm:p-6 pb-8 sm:pb-6"
+            className="w-full sm:max-w-lg max-h-[85dvh] overflow-y-auto bg-white dark:bg-[#121923] rounded-t-3xl sm:rounded-2xl border border-[#E2E7F0] dark:border-[#243244] shadow-xl p-5 sm:p-6 pb-sheet-safe sm:pb-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div
@@ -802,12 +564,12 @@ export default function App() {
                 id="data-source-modal-title"
                 className="font-display text-lg font-bold text-slate-900 dark:text-white"
               >
-                Spreadsheet data source
+                Update sheet
               </h2>
               <button
                 type="button"
                 onClick={() => setSourceModalOpen(false)}
-                aria-label="Close data source panel"
+                aria-label="Close update sheet panel"
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1B2635] transition-colors"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
@@ -816,22 +578,12 @@ export default function App() {
 
             <DataSourcePanel
               spreadsheetId={spreadsheetId}
-              dateOrder={dateOrder}
-              jsonpTabsInput={jsonpTabsInput}
-              appsScriptUrl={appsScriptUrl}
               isLoading={isLoading}
               errorMessage={errorMessage}
               statusMessage={statusMessage}
               tabStats={sheetData.tabStats}
-              defaultTab={defaultSourceTab}
               onChangeSpreadsheetId={setSpreadsheetId}
-              onChangeDateOrder={setDateOrder}
-              onChangeJsonpTabsInput={setJsonpTabsInput}
-              onChangeAppsScriptUrl={setAppsScriptUrl}
-              onFetchJsonp={(tabs) => void handleFetchJsonp(tabs, false)}
               onImportFile={(file) => void handleImportFile(file)}
-              onFetchAppsScript={(url) => void handleFetchAppsScript(url)}
-              onGoogleSignIn={() => void handleGoogleSignIn()}
             />
           </div>
         </div>

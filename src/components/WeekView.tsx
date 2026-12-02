@@ -8,6 +8,7 @@ import {
   formatHours,
   formatShortDayHeader,
   formatWeekRange,
+  getActiveStaffForRange,
   getWeekDays,
 } from '../utils/shiftParser';
 
@@ -45,13 +46,18 @@ export function WeekView({
     return map;
   }, [shifts, weekStartKey, weekEndKey]);
 
+  const weekStaff = useMemo(
+    () => getActiveStaffForRange(staff, shifts, weekStartKey, weekEndKey),
+    [staff, shifts, weekStartKey, weekEndKey]
+  );
+
   const weeklySummaries = useMemo(
     () =>
-      calculateStaffHours(staff, shifts, {
+      calculateStaffHours(weekStaff, shifts, {
         startDate: weekStartKey,
         endDate: weekEndKey,
       }),
-    [staff, shifts, weekStartKey, weekEndKey]
+    [weekStaff, shifts, weekStartKey, weekEndKey]
   );
 
   const hoursByStaffId = useMemo(() => {
@@ -87,7 +93,7 @@ export function WeekView({
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
             {formatHours(totalWeekHours)} total · {totalWeekShifts}{' '}
-            {totalWeekShifts === 1 ? 'shift' : 'shifts'} · {staff.length} staff
+            {totalWeekShifts === 1 ? 'shift' : 'shifts'} · {weekStaff.length} staff
           </p>
         </div>
 
@@ -179,13 +185,15 @@ export function WeekView({
         </div>
 
         {/* Staff Rows */}
-        {staff.length === 0 ? (
-          <div className="py-12 px-4 text-center text-sm text-slate-500 dark:text-slate-400">
-            No staff shifts found in this spreadsheet yet.
+        {weekStaff.length === 0 ? (
+          <div className="py-10 px-4 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            {staff.length === 0
+              ? 'No staff shifts found in this spreadsheet yet.'
+              : 'No shifts scheduled for this week. Use the arrows above to browse other weeks.'}
           </div>
         ) : (
           <div className="divide-y divide-[#EAEFF5] dark:divide-[#1C2634]">
-            {staff.map((member) => {
+            {weekStaff.map((member) => {
               const memberHours = hoursByStaffId.get(member.id) ?? 0;
               return (
                 <div
@@ -282,13 +290,6 @@ export function WeekView({
           </div>
         )}
       </div>
-
-      {/* Empty week notice when navigating outside dates present in spreadsheet */}
-      {totalWeekShifts === 0 && staff.length > 0 && (
-        <div className="bg-white dark:bg-[#121923] border border-[#E2E7F0] dark:border-[#1F2B3A] rounded-2xl px-4 py-4 text-center text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-          No shifts scheduled for this week. Use the arrows above to browse other weeks from the spreadsheet.
-        </div>
-      )}
 
       {/* Compact inline weekly hours strip */}
       {totalWeekShifts > 0 && (

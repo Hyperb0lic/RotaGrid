@@ -1349,7 +1349,26 @@ export function parseSpreadsheetTabs(
   };
 }
 
-// --- Hours Summary Calculations ---
+// --- Hours Summary & Active Staff Calculations ---
+
+/**
+ * Returns only staff members who have at least one shift within [startDate, endDate].
+ * Preserves canonical staff ordering so staff removed from later weeks/months aren't listed.
+ */
+export function getActiveStaffForRange(
+  staff: StaffMember[],
+  shifts: Shift[],
+  startDate?: string,
+  endDate?: string
+): StaffMember[] {
+  const activeIds = new Set<string>();
+  for (const s of shifts) {
+    if (startDate && s.date < startDate) continue;
+    if (endDate && s.date > endDate) continue;
+    activeIds.add(s.staffId);
+  }
+  return staff.filter((member) => activeIds.has(member.id));
+}
 
 export function calculateStaffHours(
   staff: StaffMember[],

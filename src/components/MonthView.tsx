@@ -12,6 +12,7 @@ import {
   formatFullDate,
   formatHours,
   formatMonthTitle,
+  getActiveStaffForRange,
   getMonthGridDays,
   makeDateKey,
   pad2,
@@ -64,6 +65,11 @@ export function MonthView({
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const monthEnd = `${year}-${pad2(month)}-${pad2(daysInMonth)}`;
 
+  const monthStaff = useMemo(
+    () => getActiveStaffForRange(staff, shifts, monthStart, monthEnd),
+    [staff, shifts, monthStart, monthEnd]
+  );
+
   const staffById = useMemo(() => {
     const map = new Map<string, StaffMember>();
     for (const m of staff) map.set(m.id, m);
@@ -104,14 +110,14 @@ export function MonthView({
   }, [shifts, gridCells, monthStart, monthEnd, selectedStaffIds]);
 
   const monthHoursByStaff = useMemo(() => {
-    const summaries = calculateStaffHours(staff, shifts, {
+    const summaries = calculateStaffHours(monthStaff, shifts, {
       startDate: monthStart,
       endDate: monthEnd,
     });
     const map = new Map<string, number>();
     for (const s of summaries) map.set(s.staff.id, s.totalHours);
     return map;
-  }, [staff, shifts, monthStart, monthEnd]);
+  }, [monthStaff, shifts, monthStart, monthEnd]);
 
   const activeDayShifts = shiftsByDate.get(effectiveDayKey) ?? [];
 
@@ -126,13 +132,16 @@ export function MonthView({
   };
 
   const isCurrentMonth = todayKey >= monthStart && todayKey <= monthEnd;
-  const selectedCount = selectedStaffIds.size;
+  const selectedCount = useMemo(
+    () => monthStaff.filter((m) => selectedStaffIds.has(m.id)).length,
+    [monthStaff, selectedStaffIds]
+  );
 
   const renderStaffChecklist = () => (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white">
-          Show staff ({selectedCount}/{staff.length})
+          Show staff ({selectedCount}/{monthStaff.length})
         </span>
         <div className="flex items-center gap-2 text-xs">
           <button
@@ -155,8 +164,13 @@ export function MonthView({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1">
-        {staff.map((member) => {
+      {monthStaff.length === 0 ? (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          No staff scheduled this month.
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1">
+          {monthStaff.map((member) => {
           const checked = selectedStaffIds.has(member.id);
           const hrs = monthHoursByStaff.get(member.id) ?? 0;
           return (
@@ -189,8 +203,9 @@ export function MonthView({
               </span>
             </label>
           );
-        })}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 
@@ -203,7 +218,9 @@ export function MonthView({
             {formatMonthTitle(year, month)}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            Showing {selectedCount} of {staff.length} staff
+            {monthStaff.length === 0
+              ? 'No shifts scheduled this month'
+              : `Showing ${selectedCount} of ${monthStaff.length} staff`}
           </p>
         </div>
 
@@ -249,7 +266,7 @@ export function MonthView({
               className="w-4 h-4 text-[#0F5C4D] dark:text-[#2DD4BF]"
               aria-hidden="true"
             />
-            Filter staff ({selectedCount} of {staff.length} selected)
+            Filter staff ({selectedCount} of {monthStaff.length} selected)
           </span>
           {mobileFilterOpen ? (
             <ChevronUp className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
@@ -419,7 +436,9 @@ export function MonthView({
 
             {activeDayShifts.length === 0 ? (
               <p className="pt-3 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                {selectedCount === 0
+                {monthStaff.length === 0
+                  ? 'No shifts scheduled for this month.'
+                  : selectedCount === 0
                   ? 'Tick one or more staff members to display their shifts.'
                   : 'No shifts scheduled for the selected staff on this date.'}
               </p>
