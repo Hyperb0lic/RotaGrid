@@ -331,4 +331,150 @@ test('getActiveStaffForRange excludes staff removed from later weeks and months'
   );
 });
 
+test('rolls Dec 2026 -> Jan 2027 past Jan 1 when Google Sheets stamps 2026 serials across week and later tabs', () => {
+  const serial = (y: number, m: number, d: number): RawSheetCell => {
+    const num = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+    return {
+      formattedValue: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`,
+      numberValue: num,
+      isDateFormat: true,
+    };
+  };
+
+  // Tab 1: Week 28 Dec 2026 - 3 Jan 2027 where 1/1, 2/1, 3/1 were typed in 2026 (serial year 2026!)
+  const rolloverTab: RawSheetGrid = {
+    title: 'W/C 28 Dec',
+    rows: [
+      [c('Staff'), c('Mon'), c('Tue'), c('Wed'), c('Thu'), c('Fri'), c('Sat'), c('Sun')],
+      [
+        c(''),
+        serial(2026, 12, 28),
+        serial(2026, 12, 29),
+        serial(2026, 12, 30),
+        serial(2026, 12, 31),
+        serial(2026, 1, 1),
+        serial(2026, 1, 2),
+        serial(2026, 1, 3),
+      ],
+      [c('Alex'), c('6-CLS'), c(''), c('6-CLS'), c(''), c(''), c('5-CLS'), c('6-CLS')],
+      [c('Ben F'), c(''), c('6-CLS'), c(''), c(''), c('6-CLS'), c('12-6'), c('')],
+    ],
+  };
+
+  // Tab 2: Next week 4 Jan - 10 Jan 2027 (with weekday row, serial year mistakenly 2026)
+  const janWeek1WithWeekdays: RawSheetGrid = {
+    title: 'W/C 4 Jan',
+    rows: [
+      [c('Staff'), c('Mon'), c('Tue'), c('Wed'), c('Thu'), c('Fri'), c('Sat'), c('Sun')],
+      [
+        c(''),
+        serial(2026, 1, 4),
+        serial(2026, 1, 5),
+        serial(2026, 1, 6),
+        serial(2026, 1, 7),
+        serial(2026, 1, 8),
+        serial(2026, 1, 9),
+        serial(2026, 1, 10),
+      ],
+      [c('Alex'), c('6-CLS'), c(''), c(''), c(''), c(''), c(''), c('6-CLS')],
+    ],
+  };
+
+  // Tab 3: Following week 11 Jan - 17 Jan 2027 (NO weekday row, serial year mistakenly 2026)
+  const janWeek2NoWeekdays: RawSheetGrid = {
+    title: 'W/C 11 Jan',
+    rows: [
+      [
+        c('Staff'),
+        serial(2026, 1, 11),
+        serial(2026, 1, 12),
+        serial(2026, 1, 13),
+        serial(2026, 1, 14),
+        serial(2026, 1, 15),
+        serial(2026, 1, 16),
+        serial(2026, 1, 17),
+      ],
+      [c('Ben F'), c('12-6'), c(''), c(''), c(''), c(''), c('6-CLS'), c('')],
+    ],
+  };
+
+  const parsed = parseSpreadsheetTabs(
+    'Royal Standard Rota',
+    [rolloverTab, janWeek1WithWeekdays, janWeek2NoWeekdays],
+    2026,
+    'DMY'
+  );
+
+  const dates = parsed.shifts.map((s) => `${s.staffName}:${s.date}`);
+  assert.ok(dates.includes('Ben F:2027-01-01'), 'Fri 1 Jan 2027 should be present');
+  assert.ok(dates.includes('Alex:2027-01-02'), 'Sat 2 Jan 2027 should be present');
+  assert.ok(dates.includes('Ben F:2027-01-02'), 'Ben F Sat 2 Jan 2027 should be present');
+  assert.ok(dates.includes('Alex:2027-01-03'), 'Sun 3 Jan 2027 should be present');
+  assert.ok(dates.includes('Alex:2027-01-04'), 'Mon 4 Jan 2027 should be present');
+  assert.ok(dates.includes('Alex:2027-01-10'), 'Sun 10 Jan 2027 should be present');
+  assert.ok(dates.includes('Ben F:2027-01-11'), 'Mon 11 Jan 2027 should be present');
+  assert.ok(dates.includes('Ben F:2027-01-16'), 'Sat 16 Jan 2027 should be present');
+
+  // Ensure NO shifts leaked backward into Jan 2026
+  const leaked2026Jan = parsed.shifts.filter((s) => s.date.startsWith('2026-01'));
+  assert.deepEqual(leaked2026Jan, []);
+
+  // Verify Sunday 3 Jan 2027 CLS uses Sunday 11pm close rule (6pm-11pm = 5h)
+  const alexSunJan3 = parsed.shifts.find(
+    (s) => s.staffName === 'Alex' && s.date === '2027-01-03'
+  );
+  assert.equal(alexSunJan3?.displayRange, '6pm-11pm');
+  assert.equal(alexSunJan3?.hours, 5);
+
+  // Also test newest-tab-first (descending) order!
+  const parsedDesc = parseSpreadsheetTabs(
+    'Royal Standard Rota',
+    [janWeek2NoWeekdays, janWeek1WithWeekdays, rolloverTab],
+    2026,
+    'DMY'
+  );
+  const descDates = parsedDesc.shifts.map((s) => `${s.staffName}:${s.date}`);
+  assert.ok(descDates.includes('Alex:2027-01-02'));
+  assert.ok(descDates.includes('Alex:2027-01-03'));
+  assert.ok(descDates.includes('Alex:2027-01-04'));
+  assert.ok(descDates.includes('Ben F:2027-01-11'));
+  assert.equal(
+    parsedDesc.shifts.filter((s) => s.date.startsWith('2026-01')).length,
+    0
+  );
+});
+
+test('auto-detects US MDY slash dates across Dec->Jan (12/28..1/3) even when default is DMY', () => {
+  const usTab: RawSheetGrid = {
+    title: 'Week 28 Dec',
+    rows: [
+      [c('Staff'), c('12/28'), c('12/29'), c('12/30'), c('12/31'), c('1/1'), c('1/2'), c('1/3')],
+      [c('Charlie'), c('6-CLS'), c(''), c(''), c(''), c('6-CLS'), c('5-CLS'), c('6-CLS')],
+    ],
+  };
+
+  const parsed = parseSpreadsheetTabs('US Format Sheet', [usTab], 2026, 'DMY');
+  assert.deepEqual(
+    parsed.shifts.map((s) => s.date),
+    ['2026-12-28', '2027-01-01', '2027-01-02', '2027-01-03']
+  );
+});
+
+test('rolls stacked weeks and bare weekday+day headers across Dec 2026 -> Jan 2027', () => {
+  const stackedTab: RawSheetGrid = {
+    title: 'Dec 2026',
+    rows: [
+      [c('Staff'), c('Mon 28'), c('Tue 29'), c('Wed 30'), c('Thu 31'), c('Fri 1'), c('Sat 2'), c('Sun 3')],
+      [c('Molly'), c('11-6'), c(''), c(''), c(''), c('6-CLS'), c('5-CLS'), c('6-CLS')],
+    ],
+  };
+
+  const parsed = parseSpreadsheetTabs('Bare Days', [stackedTab], 2026, 'DMY');
+  assert.deepEqual(
+    parsed.shifts.map((s) => s.date),
+    ['2026-12-28', '2027-01-01', '2027-01-02', '2027-01-03']
+  );
+});
+
+
 

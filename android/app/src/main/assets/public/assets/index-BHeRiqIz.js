@@ -12921,6 +12921,20 @@ function addDays(dateKey, delta) {
 	const dt = new Date(Date.UTC(year, month - 1, day + delta));
 	return makeDateKey(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
 }
+function diffDays(fromKey, toKey) {
+	const a = parseDateKey(fromKey);
+	const b = parseDateKey(toKey);
+	const msA = Date.UTC(a.year, a.month - 1, a.day);
+	const msB = Date.UTC(b.year, b.month - 1, b.day);
+	return Math.round((msB - msA) / 864e5);
+}
+function shiftDateKeyYear(dateKey, yearDelta) {
+	if (yearDelta === 0) return dateKey;
+	const { year, month, day } = parseDateKey(dateKey);
+	const targetYear = year + yearDelta;
+	if (isValidYMD(targetYear, month, day)) return makeDateKey(targetYear, month, day);
+	return null;
+}
 function getTodayKey(now = /* @__PURE__ */ new Date()) {
 	return makeDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
@@ -13095,7 +13109,7 @@ function parseDateCell(cell, hint, dateOrder = "DMY") {
 		return isValidYMD(y, m, d) ? makeDateKey(y, m, d) : null;
 	}
 	if (/\b(cls|close|cl|am|pm)\b/i.test(raw) || /\d:\d{2}/.test(raw)) return null;
-	const withoutWeekday = raw.replace(/^(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*[,.\-\/]?\s*/i, "").trim();
+	const withoutWeekday = raw.replace(/^(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*[,.\-\/]?\s*/i, "").replace(/\s*[,.\-\/(]*\s*(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\)?$/i, "").trim();
 	if (!withoutWeekday) return null;
 	const iso = withoutWeekday.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
 	if (iso) {
@@ -13334,28 +13348,65 @@ function getInitials(name) {
 	if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
 	return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
-function resolveDateRow(row, hint, dateOrder) {
+function extractInlineWeekday(text) {
+	const m = text.trim().match(/^(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i);
+	if (!m) return null;
+	return parseWeekdayLabel(m[1]);
+}
+function shiftDateMapYears(dateCols, yearDelta) {
+	if (yearDelta === 0) return dateCols;
+	const shifted = /* @__PURE__ */ new Map();
+	for (const [col, dk] of dateCols.entries()) {
+		const next = shiftDateKeyYear(dk, yearDelta);
+		shifted.set(col, next ?? dk);
+	}
+	return shifted;
+}
+function getDateMapBounds(dateCols) {
+	if (dateCols.size === 0) return null;
+	let min = "";
+	let max = "";
+	for (const dk of dateCols.values()) {
+		if (!min || dk < min) min = dk;
+		if (!max || dk > max) max = dk;
+	}
+	return {
+		min,
+		max
+	};
+}
+function resolveDateRowForOrder(row, hint, dateOrder) {
 	const found = /* @__PURE__ */ new Map();
 	let runningHint = { ...hint };
+	let lastDate = null;
 	for (let c = 0; c < row.length; c++) {
-		const dk = parseDateCell(row[c], runningHint, dateOrder);
+		let dk = parseDateCell(row[c], runningHint, dateOrder);
 		if (dk) {
-			if (found.size > 0) {
-				const prevValues = Array.from(found.values());
-				const lastDate = prevValues[prevValues.length - 1];
+			if (lastDate && dk <= lastDate) {
 				const lastParsed = parseDateKey(lastDate);
 				const curParsed = parseDateKey(dk);
-				if (lastParsed.month === 12 && curParsed.month === 1 && curParsed.year === lastParsed.year) {
-					const rolled = makeDateKey(curParsed.year + 1, curParsed.month, curParsed.day);
-					found.set(c, rolled);
-					runningHint = {
-						year: curParsed.year + 1,
-						month: 1
-					};
-					continue;
+				let adjusted = null;
+				for (const candidateYear of [lastParsed.year, lastParsed.year + 1]) if (isValidYMD(candidateYear, curParsed.month, curParsed.day)) {
+					const candidate = makeDateKey(candidateYear, curParsed.month, curParsed.day);
+					const delta = diffDays(lastDate, candidate);
+					if (delta >= 1 && delta <= 31) {
+						adjusted = candidate;
+						break;
+					}
 				}
+				if (!adjusted && curParsed.month === lastParsed.month && curParsed.day < lastParsed.day) {
+					const nextMonth = curParsed.month === 12 ? 1 : curParsed.month + 1;
+					const nextYear = curParsed.month === 12 ? lastParsed.year + 1 : lastParsed.year;
+					if (isValidYMD(nextYear, nextMonth, curParsed.day)) {
+						const candidate = makeDateKey(nextYear, nextMonth, curParsed.day);
+						const delta = diffDays(lastDate, candidate);
+						if (delta >= 1 && delta <= 31) adjusted = candidate;
+					}
+				}
+				if (adjusted) dk = adjusted;
 			}
 			found.set(c, dk);
+			lastDate = dk;
 			const parsed = parseDateKey(dk);
 			runningHint = {
 				year: parsed.year,
@@ -13364,18 +13415,99 @@ function resolveDateRow(row, hint, dateOrder) {
 		}
 	}
 	if (found.size >= 2) {
-		const firstCol = Array.from(found.keys()).sort((a, b) => a - b)[0];
-		const firstDate = found.get(firstCol);
+		const sortedCols = Array.from(found.keys()).sort((a, b) => a - b);
+		const firstCol = sortedCols[0];
 		for (let c = Math.max(0, firstCol - 6); c < row.length; c++) {
 			if (found.has(c)) continue;
 			const raw = (row[c]?.formattedValue ?? "").trim();
 			if (/^\d{1,2}$/.test(raw)) {
-				const expected = addDays(firstDate, c - firstCol);
+				let nearestCol = firstCol;
+				let nearestDist = Math.abs(c - firstCol);
+				for (const existingCol of sortedCols) {
+					const dist = Math.abs(c - existingCol);
+					if (dist < nearestDist) {
+						nearestDist = dist;
+						nearestCol = existingCol;
+					}
+				}
+				const expected = addDays(found.get(nearestCol), c - nearestCol);
 				if (parseDateKey(expected).day === Number(raw)) found.set(c, expected);
 			}
 		}
 	}
 	return found;
+}
+function scoreDateRowContinuity(dateCols, preferredBonus) {
+	const sortedCols = Array.from(dateCols.keys()).sort((a, b) => a - b);
+	if (sortedCols.length < 2) return preferredBonus;
+	let score = preferredBonus;
+	for (let i = 1; i < sortedCols.length; i++) {
+		const colGap = sortedCols[i] - sortedCols[i - 1];
+		const dayGap = diffDays(dateCols.get(sortedCols[i - 1]), dateCols.get(sortedCols[i]));
+		if (dayGap === colGap) score += 10;
+		else if (dayGap >= 1 && dayGap <= 7) score += 3;
+		else if (dayGap <= 0 || dayGap > 25) score -= 6;
+	}
+	return score;
+}
+function resolveDateRow(row, hint, dateOrder) {
+	const primary = resolveDateRowForOrder(row, hint, dateOrder);
+	const alt = resolveDateRowForOrder(row, hint, dateOrder === "DMY" ? "MDY" : "DMY");
+	if (alt.size >= 2 && scoreDateRowContinuity(alt, 0) > scoreDateRowContinuity(primary, 1)) return alt;
+	return primary;
+}
+/**
+* Verifies a block's date columns against explicit weekday labels (separate weekday header row
+* above/below, or non-serial inline weekday prefixes like "Mon 04/01"). If shifting the year by
+* +1 or -1 aligns the weekdays (e.g., Google Sheets stamped 2026 on Jan 2027 dates typed in 2026),
+* returns the aligned date map.
+*/
+function alignDateColsToWeekdays(dateCols, dateRow, aboveRow, belowRow) {
+	const expectations = [];
+	for (const col of dateCols.keys()) {
+		let dow = null;
+		if (aboveRow) dow = parseWeekdayLabel(aboveRow[col]?.formattedValue ?? "");
+		if (dow === null && belowRow) dow = parseWeekdayLabel(belowRow[col]?.formattedValue ?? "");
+		if (dow === null && !dateRow[col]?.isDateFormat) dow = extractInlineWeekday(dateRow[col]?.formattedValue ?? "");
+		if (dow !== null) expectations.push({
+			col,
+			dow
+		});
+	}
+	if (expectations.length < 3) return {
+		dateCols,
+		aligned: false
+	};
+	const countMatches = (map) => {
+		let hits = 0;
+		for (const { col, dow } of expectations) {
+			const dk = map.get(col);
+			if (dk && getDayOfWeek(dk) === dow) hits++;
+		}
+		return hits;
+	};
+	const threshold = Math.ceil(expectations.length * .8);
+	const baseHits = countMatches(dateCols);
+	if (baseHits >= threshold) return {
+		dateCols,
+		aligned: true
+	};
+	const plusOne = shiftDateMapYears(dateCols, 1);
+	const minusOne = shiftDateMapYears(dateCols, -1);
+	const plusHits = countMatches(plusOne);
+	const minusHits = countMatches(minusOne);
+	if (plusHits >= threshold && plusHits >= minusHits && plusHits > baseHits) return {
+		dateCols: plusOne,
+		aligned: true
+	};
+	if (minusHits >= threshold && minusHits > plusHits && minusHits > baseHits) return {
+		dateCols: minusOne,
+		aligned: true
+	};
+	return {
+		dateCols,
+		aligned: false
+	};
 }
 function tryWeekdayHeaderRow(rows, r, hint, dateOrder) {
 	const row = rows[r];
@@ -13394,12 +13526,16 @@ function tryWeekdayHeaderRow(rows, r, hint, dateOrder) {
 	const nextRow = rows[r + 1];
 	if (nextRow) {
 		const nextDates = resolveDateRow(nextRow, hint, dateOrder);
-		if (nextDates.size >= 3) return {
-			headerRowIndex: r + 1,
-			dataStartRowIndex: r + 2,
-			nameColIndex,
-			dateCols: nextDates
-		};
+		if (nextDates.size >= 3) {
+			const aligned = alignDateColsToWeekdays(nextDates, nextRow, row);
+			return {
+				headerRowIndex: r + 1,
+				dataStartRowIndex: r + 2,
+				nameColIndex,
+				dateCols: aligned.dateCols,
+				hasWeekdayAlignment: aligned.aligned
+			};
+		}
 		if (hint.month) {
 			const bareDates = /* @__PURE__ */ new Map();
 			let curMonth = hint.month;
@@ -13422,12 +13558,16 @@ function tryWeekdayHeaderRow(rows, r, hint, dateOrder) {
 					}
 				}
 			}
-			if (bareDates.size >= 3) return {
-				headerRowIndex: r + 1,
-				dataStartRowIndex: r + 2,
-				nameColIndex,
-				dateCols: bareDates
-			};
+			if (bareDates.size >= 3) {
+				const aligned = alignDateColsToWeekdays(bareDates, nextRow, row);
+				return {
+					headerRowIndex: r + 1,
+					dataStartRowIndex: r + 2,
+					nameColIndex,
+					dateCols: aligned.dateCols,
+					hasWeekdayAlignment: aligned.aligned
+				};
+			}
 		}
 	}
 	if (hint.anchorDate) {
@@ -13444,7 +13584,8 @@ function tryWeekdayHeaderRow(rows, r, hint, dateOrder) {
 			headerRowIndex: r,
 			dataStartRowIndex: r + 1,
 			nameColIndex,
-			dateCols
+			dateCols,
+			hasWeekdayAlignment: true
 		};
 	}
 	return null;
@@ -13452,7 +13593,28 @@ function tryWeekdayHeaderRow(rows, r, hint, dateOrder) {
 function detectHeaderBlocks(sheet, fallbackYear, dateOrder) {
 	const blocks = [];
 	let runningHint = extractDateHint(sheet.title, fallbackYear, dateOrder);
+	let lastBlockMaxDate = null;
 	let r = 0;
+	const pushBlockWithContinuity = (block) => {
+		const bounds = getDateMapBounds(block.dateCols);
+		if (bounds && lastBlockMaxDate && bounds.min <= lastBlockMaxDate && !block.hasWeekdayAlignment) {
+			const shiftedMin = shiftDateKeyYear(bounds.min, 1);
+			if (shiftedMin) {
+				const gap = diffDays(lastBlockMaxDate, shiftedMin);
+				if (gap >= -3 && gap <= 65) block.dateCols = shiftDateMapYears(block.dateCols, 1);
+			}
+		}
+		blocks.push(block);
+		const finalBounds = getDateMapBounds(block.dateCols);
+		if (finalBounds) {
+			lastBlockMaxDate = finalBounds.max;
+			const last = parseDateKey(finalBounds.max);
+			runningHint = {
+				year: last.year,
+				month: last.month
+			};
+		}
+	};
 	while (r < sheet.rows.length) {
 		const row = sheet.rows[r] ?? [];
 		const nonEmptyCells = row.map((c) => (c?.formattedValue ?? "").trim()).filter(Boolean);
@@ -13469,36 +13631,31 @@ function detectHeaderBlocks(sheet, fallbackYear, dateOrder) {
 			const minDateCol = Math.min(...dateCols.keys());
 			const nameColIndex = Math.max(0, minDateCol - 1);
 			let dataStartRowIndex = r + 1;
+			const prevRow = r > 0 ? sheet.rows[r - 1] : void 0;
 			const nextRow = sheet.rows[r + 1];
+			let belowWeekdayRow;
 			if (nextRow) {
 				let weekdayHits = 0;
 				for (const col of dateCols.keys()) if (parseWeekdayLabel((nextRow[col]?.formattedValue ?? "").trim()) !== null) weekdayHits++;
-				if (weekdayHits >= 2) dataStartRowIndex = r + 2;
+				if (weekdayHits >= 2) {
+					dataStartRowIndex = r + 2;
+					belowWeekdayRow = nextRow;
+				}
 			}
-			blocks.push({
+			const aligned = alignDateColsToWeekdays(dateCols, row, prevRow, belowWeekdayRow);
+			pushBlockWithContinuity({
 				headerRowIndex: r,
 				dataStartRowIndex,
 				nameColIndex,
-				dateCols
+				dateCols: aligned.dateCols,
+				hasWeekdayAlignment: aligned.aligned
 			});
-			const dates = Array.from(dateCols.values()).sort();
-			const last = parseDateKey(dates[dates.length - 1]);
-			runningHint = {
-				year: last.year,
-				month: last.month
-			};
 			r = dataStartRowIndex;
 			continue;
 		}
 		const weekdayBlock = tryWeekdayHeaderRow(sheet.rows, r, runningHint, dateOrder);
 		if (weekdayBlock) {
-			blocks.push(weekdayBlock);
-			const dates = Array.from(weekdayBlock.dateCols.values()).sort();
-			const last = parseDateKey(dates[dates.length - 1]);
-			runningHint = {
-				year: last.year,
-				month: last.month
-			};
+			pushBlockWithContinuity(weekdayBlock);
 			r = weekdayBlock.dataStartRowIndex;
 			continue;
 		}
@@ -13513,14 +13670,36 @@ function detectHeaderBlocks(sheet, fallbackYear, dateOrder) {
 function parseFallbackSheetLayouts(sheet, fallbackYear, dateOrder) {
 	const hint = extractDateHint(sheet.title, fallbackYear, dateOrder);
 	const results = [];
+	const rollSequentialDate = (dk, lastDate) => {
+		if (!lastDate || dk > lastDate) return dk;
+		const lastParsed = parseDateKey(lastDate);
+		const curParsed = parseDateKey(dk);
+		for (const candidateYear of [lastParsed.year, lastParsed.year + 1]) if (isValidYMD(candidateYear, curParsed.month, curParsed.day)) {
+			const candidate = makeDateKey(candidateYear, curParsed.month, curParsed.day);
+			const delta = diffDays(lastDate, candidate);
+			if (delta >= 1 && delta <= 31) return candidate;
+		}
+		return dk;
+	};
 	for (let dateCol = 0; dateCol <= 1; dateCol++) {
 		const dateRows = [];
+		let runningHint = { ...hint };
+		let lastDate = null;
 		for (let r = 0; r < sheet.rows.length; r++) {
-			const dk = parseDateCell(sheet.rows[r]?.[dateCol], hint, dateOrder);
-			if (dk) dateRows.push({
-				r,
-				dateKey: dk
-			});
+			let dk = parseDateCell(sheet.rows[r]?.[dateCol], runningHint, dateOrder);
+			if (dk) {
+				dk = rollSequentialDate(dk, lastDate);
+				dateRows.push({
+					r,
+					dateKey: dk
+				});
+				lastDate = dk;
+				const p = parseDateKey(dk);
+				runningHint = {
+					year: p.year,
+					month: p.month
+				};
+			}
 		}
 		if (dateRows.length >= 2) {
 			const headerRowIdx = Math.max(0, dateRows[0].r - 1);
@@ -13555,33 +13734,108 @@ function parseFallbackSheetLayouts(sheet, fallbackYear, dateOrder) {
 		const nCol = hdr.findIndex((h) => /\b(name|staff|employee|person)\b/.test(h));
 		const sCol = hdr.findIndex((h) => /\b(shift|time|hours|rota)\b/.test(h));
 		if (dCol !== -1 && nCol !== -1 && sCol !== -1) {
+			let runningHint = { ...hint };
+			let lastDate = null;
 			for (let i = r + 1; i < sheet.rows.length; i++) {
 				const row = sheet.rows[i] ?? [];
-				const dk = parseDateCell(row[dCol], hint, dateOrder);
+				let dk = parseDateCell(row[dCol], runningHint, dateOrder);
 				const rawName = (row[nCol]?.formattedValue ?? "").trim();
 				const cellText = (row[sCol]?.formattedValue ?? "").trim();
-				if (dk && rawName && cellText && !isAlwaysExcludedRowName(rawName)) results.push({
-					rawName,
-					dateKey: dk,
-					cellText
-				});
+				if (dk && rawName && cellText && !isAlwaysExcludedRowName(rawName)) {
+					dk = rollSequentialDate(dk, lastDate);
+					lastDate = dk;
+					const p = parseDateKey(dk);
+					runningHint = {
+						year: p.year,
+						month: p.month
+					};
+					results.push({
+						rawName,
+						dateKey: dk,
+						cellText
+					});
+				}
 			}
 			return results;
 		}
 	}
 	return results;
 }
+function extractExplicitFourDigitYear(title) {
+	const m = title.match(/\b(20\d{2})\b/);
+	return m ? Number(m[1]) : void 0;
+}
 /**
 * Parses all tabs from a spreadsheet into unified staff members and shifts.
 * - Resolves CLS to 11:30pm (Mon-Sat) and 11pm (Sun)
 * - Excludes EVENTS and non-staff summary rows
 * - Supports horizontal blocks, dual-row headers, stacked weeks, transposed & flat tables
+* - Handles year rollovers (e.g. Dec 2026 -> Jan 2027) within rows, across stacked blocks, and across tabs
 */
 function parseSpreadsheetTabs(spreadsheetTitle, tabs, fallbackYear = (/* @__PURE__ */ new Date()).getFullYear(), dateOrder = "DMY") {
 	const staffMap = /* @__PURE__ */ new Map();
 	const shiftMap = /* @__PURE__ */ new Map();
 	const tabStats = [];
 	let parsedSheetCount = 0;
+	const preparedTabs = tabs.map((sheet) => {
+		const explicitYear = extractExplicitFourDigitYear(sheet.title);
+		const blocks = detectHeaderBlocks(sheet, explicitYear ?? fallbackYear, dateOrder);
+		if (explicitYear !== void 0) for (const block of blocks) {
+			if (block.hasWeekdayAlignment) continue;
+			const bounds = getDateMapBounds(block.dateCols);
+			if (!bounds) continue;
+			const minY = parseDateKey(bounds.min).year;
+			const maxY = parseDateKey(bounds.max).year;
+			if (minY === explicitYear - 1 && maxY === explicitYear - 1) block.dateCols = shiftDateMapYears(block.dateCols, 1);
+		}
+		return {
+			sheet,
+			blocks,
+			explicitYear
+		};
+	});
+	const getTabDateBounds = (blocks) => {
+		let min = "";
+		let max = "";
+		for (const b of blocks) {
+			const bounds = getDateMapBounds(b.dateCols);
+			if (!bounds) continue;
+			if (!min || bounds.min < min) min = bounds.min;
+			if (!max || bounds.max > max) max = bounds.max;
+		}
+		return min ? {
+			min,
+			max
+		} : null;
+	};
+	const tryRollTabForward = (anchorMaxDate, tabEntry) => {
+		if (tabEntry.explicitYear !== void 0) return false;
+		if (tabEntry.blocks.length === 0) return false;
+		if (tabEntry.blocks.some((b) => b.hasWeekdayAlignment)) return false;
+		const bounds = getTabDateBounds(tabEntry.blocks);
+		if (!bounds || bounds.min >= anchorMaxDate) return false;
+		const shiftedMin = shiftDateKeyYear(bounds.min, 1);
+		if (!shiftedMin) return false;
+		const gap = diffDays(anchorMaxDate, shiftedMin);
+		if (gap >= -3 && gap <= 65) {
+			for (const block of tabEntry.blocks) block.dateCols = shiftDateMapYears(block.dateCols, 1);
+			return true;
+		}
+		return false;
+	};
+	let prevMaxDate = null;
+	for (const entry of preparedTabs) {
+		if (prevMaxDate) tryRollTabForward(prevMaxDate, entry);
+		const bounds = getTabDateBounds(entry.blocks);
+		if (bounds) prevMaxDate = bounds.max;
+	}
+	let nextMaxDate = null;
+	for (let i = preparedTabs.length - 1; i >= 0; i--) {
+		const entry = preparedTabs[i];
+		if (nextMaxDate) tryRollTabForward(nextMaxDate, entry);
+		const bounds = getTabDateBounds(entry.blocks);
+		if (bounds) nextMaxDate = bounds.max;
+	}
 	const registerShift = (rawName, dateKey, cellText, sheetTitle) => {
 		if (isAlwaysExcludedRowName(rawName)) return false;
 		const normalizedName = normalizeStaffName(rawName);
@@ -13602,9 +13856,8 @@ function parseSpreadsheetTabs(spreadsheetTitle, tabs, fallbackYear = (/* @__PURE
 		shiftMap.set(shift.id, shift);
 		return true;
 	};
-	for (const sheet of tabs) {
+	for (const { sheet, blocks } of preparedTabs) {
 		let tabShiftCount = 0;
-		const blocks = detectHeaderBlocks(sheet, fallbackYear, dateOrder);
 		if (blocks.length > 0) for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
 			const block = blocks[bIdx];
 			const nextBlockRow = bIdx + 1 < blocks.length ? blocks[bIdx + 1].headerRowIndex : sheet.rows.length;
@@ -37367,6 +37620,7 @@ XLSX.version;
 * same multi-tab shift parser as live Google Sheets sync.
 */
 function isExcelDateFormat(fmt) {
+	if (typeof fmt === "number") return fmt >= 14 && fmt <= 22 || fmt >= 27 && fmt <= 36 || fmt >= 50 && fmt <= 58;
 	if (typeof fmt !== "string") return false;
 	const cleaned = fmt.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "").toLowerCase();
 	if (!cleaned || cleaned === "general" || cleaned === "@") return false;
@@ -37404,6 +37658,10 @@ function parseWorkbookBuffer(buffer, fileName = "Imported Rota", dateOrder = "DM
 				if (cell.t === "n" && typeof cell.v === "number") {
 					numberValue = cell.v;
 					if (isExcelDateFormat(cell.z)) isDateFormat = true;
+				} else if (cell.t === "d" && cell.v instanceof Date) {
+					const utcMs = Date.UTC(cell.v.getUTCFullYear(), cell.v.getUTCMonth(), cell.v.getUTCDate());
+					numberValue = Math.round((utcMs - Date.UTC(1899, 11, 30)) / 864e5);
+					isDateFormat = true;
 				}
 				rowCells.push({
 					formattedValue,

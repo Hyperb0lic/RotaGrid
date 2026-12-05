@@ -8,6 +8,9 @@ import { parseSpreadsheetTabs } from './shiftParser';
  * same multi-tab shift parser as live Google Sheets sync.
  */
 function isExcelDateFormat(fmt: unknown): boolean {
+  if (typeof fmt === 'number') {
+    return (fmt >= 14 && fmt <= 22) || (fmt >= 27 && fmt <= 36) || (fmt >= 50 && fmt <= 58);
+  }
   if (typeof fmt !== 'string') return false;
   const cleaned = fmt
     .replace(/"[^"]*"/g, '')
@@ -66,6 +69,15 @@ export function parseWorkbookBuffer(
           if (isExcelDateFormat(cell.z)) {
             isDateFormat = true;
           }
+        } else if (cell.t === 'd' && cell.v instanceof Date) {
+          const utcMs = Date.UTC(
+            cell.v.getUTCFullYear(),
+            cell.v.getUTCMonth(),
+            cell.v.getUTCDate()
+          );
+          const epochMs = Date.UTC(1899, 11, 30);
+          numberValue = Math.round((utcMs - epochMs) / 86400000);
+          isDateFormat = true;
         }
 
         rowCells.push({
